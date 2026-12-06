@@ -2,6 +2,77 @@
 
 patch = fix, minor = feature, major = breaking.
 
+## 2026-12-05 — v0.57.0
+
+**ccloop: session backends (ccloop 0.21.0); ccdirector: process tracking on
+macOS (ccdirector 0.17.3).**
+
+- ccloop can run its sessions with a program other than Claude Code.
+  Claude Code stays the default. A separately installed package registers a
+  backend in the `ccloop.backends` entry-point group, and
+  `CCLOOP_BACKEND=<name>` selects it.
+  - The backend provides `executable()`, `command(prompt_file, model,
+    effort)` and `preamble(iteration, criteria, marker)`. The docstring of
+    `ccloop/backends.py` is the contract.
+  - Until now, a package wanting this had to patch `runner.py` at install
+    time and install a second copy of ccloop. Any change in ccloop to the
+    lines that patch anchored on broke its installer, and nothing in this
+    repo would have shown it.
+- The relay treats a backend's sessions the same as Claude's. That covers
+  handoff prompts, summaries, launch-failure retries, the no-progress
+  guard, convergence, `--model` and `--effort`. Its transcripts are kept in
+  `.ccloop/runs/<run-id>/<backend>/`.
+- Another backend runs headless only and never under ccdirector. ccloop
+  refuses `--interactive` and `CCDIRECTOR_ROLE` for it: the guard, keepgoing
+  and delegate hooks are Claude Code hooks, so its sessions relay only when
+  their process exits.
+  - Claude's hooks are not registered for such a run.
+  - Its session gets no Claude-only environment (`DISABLE_AUTO_COMPACT`,
+    `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`, `CCLOOP_INTERACTIVE`).
+  - Its first session is not pointed at the project's newest Claude Code
+    transcript.
+- A run records its backend in `.ccloop/runs/<run-id>/backend` and keeps it.
+  Resuming under another backend is refused, with the setting that would
+  resume it. A run without the record that already has sessions is a Claude
+  run.
+- An unknown backend name, a package that fails to import or lacks one of
+  the three callables, or a missing executable stops a new run before its
+  run directory is created.
+- A launch-failure message names the backend and the executable it ran.
+- `ccloop/tests/test_backends.py` runs whole relays through a test backend,
+  and covers each refusal and the rule that a run keeps its backend.
+- ccdirector now tracks processes on macOS. It read process state only from
+  `/proc`, which macOS does not have, so there every process looked gone.
+  - Stopping the pool or ending a hung worker signalled nothing. The pool
+    then waited for the worker to exit by itself, and claude and its tools
+    outlived ccdirector.
+  - Every resource holder counted as dead, so another worker could take a
+    resource that was still held.
+  - Where there is no `/proc`, ccdirector now asks `ps`, and a process's
+    identity is its pid plus its `lstart` start time. Linux still reads
+    `/proc`.
+  - Twelve ccdirector tests failed on macOS this way, and the suite took 7
+    minutes waiting on workers it could not stop. All 217 now pass, in 25
+    seconds.
+- In the README and DESIGN, the handoff document's removal is now credited
+  to ccenv 0.21.0. It was previously given as plain "0.21.0", which ccloop's
+  own version number now also is.
+
+## 2026-11-25 — v0.56.3
+
+**ccloop: resuming a run without its id (ccloop 0.20.3).**
+
+- `ccloop --resume-run` with no id now resumes the newest unconverged run and
+  prints which one it chose, with how many other unconverged runs it left
+  alone. It still exits 2 when there are none.
+  - "Newest" is the latest change to the run's `resume.md`, `sessions.log`
+    or folder.
+  - 0.20.0 refused whenever there was more than one. In a project where
+    ccdirector had run, that was always: it leaves an unconverged run behind
+    for every worker it relaunches and every steering run it replaces. One
+    project listed 74, so the run last worked on could only be resumed by
+    copying its id out of the list.
+
 ## 2026-11-25 — v0.56.2
 
 **ccloop: how the Stop hook tells running background agents from finished

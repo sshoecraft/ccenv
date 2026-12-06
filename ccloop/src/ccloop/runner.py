@@ -1,6 +1,7 @@
 """The relay loop.
 
-Spawns ``claude -p`` repeatedly, streams each session's output live,
+Spawns ``claude -p`` (or the session program of the backend
+CCLOOP_BACKEND selects, see ``backends``) repeatedly, streams each session's output live,
 summarizes the transcript into the next session's prompt, and stops when
 the resume file converges (missing / empty / DONE), the user interrupts,
 or a death-loop guard trips.
@@ -15,7 +16,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import install, state, stream, summarize
+from . import backends, install, state, stream, summarize
 from . import transcript as tx
 
 
@@ -462,6 +463,9 @@ def prior_session_transcript(run_dir):
     transcript in the project's Claude Code directory: the session the user was
     in when they set the run up. Returns ``(None, "")`` when the project has no
     transcripts at all.
+
+    A run on another backend has no such fallback: the project's Claude Code
+    transcripts are not that backend's sessions, so only the run's own count.
     """
     ids = []
     try:
@@ -471,11 +475,14 @@ def prior_session_transcript(run_dir):
     except OSError:
         pass
 
+    name = backends.run_backend(run_dir)
     for session_id in reversed(ids):
-        path = tx.transcript_path(session_id)
+        path = backends.transcript_path(run_dir, name, session_id)
         if path.is_file():
             return path, ORIGIN_RUN
 
+    if name != backends.DEFAULT:
+        return None, ""
     path = tx.latest_transcript(exclude=ids)
     if path is not None:
         return path, ORIGIN_PROJECT
@@ -550,7 +557,7 @@ def prior_session_block(run_dir, wedged=False):
         path=path, origin=origin, size=size, lines=lines, offset=offset)
 
 
-def _build_prompt(resume_file, iteration, run_id="", wedged=False):
+def _build_prompt(resume_file, iteration, run_id="", wedged=False, backend=None):
     body = Path(resume_file).read_text(encoding="utf-8", errors="replace")
     run_dir = Path(resume_file).parent
     # The resume body is the BACKWARD half of the handoff (what the last
@@ -563,6 +570,15 @@ def _build_prompt(resume_file, iteration, run_id="", wedged=False):
     # before the scrape of it, so the session reaches for the source rather
     # than treating the summary as all there is.
     hand = prior_session_block(run_dir, wedged=wedged)
+    if backend is not None:
+        # Claude's preambles name Claude Code's hooks and tools; another
+        # backend states the same contract in its own terms.
+        criteria = ""
+        if _has_criteria(run_dir):
+            criteria = _criteria_path(run_dir).read_text(
+                encoding="utf-8", errors="replace").strip()
+        return (backend.preamble(iteration, criteria, _criteria_met_path(run_dir))
+                + hand + body + tail)
     if _has_criteria(run_dir):
         criteria = _criteria_path(run_dir).read_text(encoding="utf-8", errors="replace").strip()
         marker = str(_criteria_met_path(run_dir))
@@ -612,12 +628,17 @@ def _build_command(cfg, session_id, prompt_file=None, interactive=False, resume=
 
 
 def _session_env(cfg, run_id, session_id, resume_file, transcript_file,
-                 interactive=False):
+                 interactive=False, claude=True):
     env = dict(os.environ)
     env["CCLOOP_RUN_ID"] = run_id
     env["CCLOOP_SESSION_ID"] = session_id
     env["CCLOOP_RESUME_FILE"] = str(resume_file)
     env["CCLOOP_TRANSCRIPT_PATH"] = str(transcript_file)
+    if not claude:
+        # The rest configures Claude Code and its hooks, which another
+        # backend's session does not run.
+        env.pop("CCLOOP_INTERACTIVE", None)
+        return env
     env["DISABLE_AUTO_COMPACT"] = "1"
     # Tells `keepgoing` which stop semantics apply. Headless `-p`: an allowed
     # stop EXITS the process, so the hook must block or a running background
@@ -936,7 +957,25 @@ def _setup_resume(run_id, cutoff_tokens=None):
     return run_id, run_dir
 
 
+def _select_backend(interactive):
+    """``(name, backend)`` for the session backend CCLOOP_BACKEND selects.
+
+    ``backend`` is None for the built-in Claude backend.
+    """
+    name = backends.selected()
+    try:
+        backends.check_mode(name, interactive)
+        return name, backends.load(name)
+    except backends.BackendError as exc:
+        raise CcloopError(str(exc)) from exc
+
+
 def loop(run_id, run_dir, ensure_hook=True, interactive=False, model=None, effort=None):
+    backend_name, backend = _select_backend(interactive)
+    try:
+        backends.bind(run_dir, backend_name)
+    except backends.BackendError as exc:
+        raise CcloopError(str(exc)) from exc
     cfg = _config()
     if model:
         # --model flag wins over the CCLOOP_MODEL env var.
@@ -951,12 +990,18 @@ def loop(run_id, run_dir, ensure_hook=True, interactive=False, model=None, effor
     transcripts_dir = run_dir / "transcripts"
     task = task_file.read_text(encoding="utf-8")
 
-    import shutil
-    if shutil.which(cfg["claude_bin"]) is None and not os.path.isfile(cfg["claude_bin"]):
-        raise CcloopError(f"claude binary not found: {cfg['claude_bin']}")
-
-    if ensure_hook:
-        _ensure_hook()
+    if backend is None:
+        import shutil
+        if shutil.which(cfg["claude_bin"]) is None and not os.path.isfile(cfg["claude_bin"]):
+            raise CcloopError(f"claude binary not found: {cfg['claude_bin']}")
+        executable = cfg["claude_bin"]
+        if ensure_hook:
+            _ensure_hook()
+    else:
+        # The hooks are Claude Code's; registering them does nothing for a
+        # session another program runs.
+        executable = backend.executable()
+        log(f"session backend: {backend_name} ({executable})")
 
     if interactive:
         log("interactive mode — you drive the Claude TUI; ccloop relays on "
@@ -997,7 +1042,7 @@ def loop(run_id, run_dir, ensure_hook=True, interactive=False, model=None, effor
             wedged_prompt = wedged_pending
             wedged_pending = False
             prompt_text = _build_prompt(resume_file, iteration, run_id,
-                                        wedged=wedged_prompt)
+                                        wedged=wedged_prompt, backend=backend)
             prompt_file = run_dir / f"session-{iteration}.prompt"
             prompt_file.write_text(prompt_text, encoding="utf-8")
 
@@ -1019,15 +1064,21 @@ def loop(run_id, run_dir, ensure_hook=True, interactive=False, model=None, effor
             while True:
                 resuming = wedge_resume_id is not None
                 session_id = wedge_resume_id or _gen_uuid()
-                transcript_file = tx.transcript_path(session_id)
-                cmd = _build_command(
-                    cfg, session_id,
-                    prompt_file=prompt_file,
-                    interactive=interactive,
-                    resume=resuming,
-                )
+                transcript_file = backends.transcript_path(
+                    run_dir, backend_name, session_id)
+                if backend is None:
+                    cmd = _build_command(
+                        cfg, session_id,
+                        prompt_file=prompt_file,
+                        interactive=interactive,
+                        resume=resuming,
+                    )
+                else:
+                    cmd = [str(arg) for arg in backend.command(
+                        prompt_file, cfg["model"], cfg["effort"])]
                 env = _session_env(cfg, run_id, session_id, resume_file,
-                                   transcript_file, interactive=interactive)
+                                   transcript_file, interactive=interactive,
+                                   claude=backend is None)
                 halt_file = run_dir / f"halt-{session_id}"
 
                 if resuming:
@@ -1098,7 +1149,7 @@ def loop(run_id, run_dir, ensure_hook=True, interactive=False, model=None, effor
                         raise CcloopError(
                             f"session {iteration} failed to launch {launch_fails} "
                             f"times without ever starting (exit={exit_code}, no "
-                            f"transcript). The claude binary ({cfg['claude_bin']}) "
+                            f"transcript). The {backend_name} executable ({executable}) "
                             "or its model endpoint looks unreachable — check "
                             f"{run_dir}/session-{iteration}.out, then resume with: "
                             f"ccloop --resume-run {run_id}"
@@ -1109,7 +1160,8 @@ def loop(run_id, run_dir, ensure_hook=True, interactive=False, model=None, effor
                     )
                     log(
                         f"session {iteration} never started (exit={exit_code}, no "
-                        "transcript) — the claude binary or its model endpoint "
+                        f"transcript) — the {backend_name} executable ({executable}) "
+                        "or its model endpoint "
                         f"isn't ready. Retry {launch_fails} in {delay}s "
                         "(Ctrl-C to stop)"
                     )
@@ -1239,6 +1291,8 @@ def _ensure_hook():
 
 def cmd_run(criteria, task, ensure_hook=True, interactive=False, cutoff_tokens=None,
             model=None, effort=None):
+    # Refuse an unusable backend before a run directory exists for it.
+    _select_backend(interactive)
     run_id, run_dir = _setup_new_run(task, criteria=criteria, cutoff_tokens=cutoff_tokens)
     return loop(run_id, run_dir, ensure_hook=ensure_hook, interactive=interactive,
                 model=model, effort=effort)
@@ -1299,13 +1353,15 @@ def _last_activity(run_dir):
 
 
 def find_resumable_run():
-    """The run-id to resume when ``--resume-run`` is given no id.
+    """The run to resume when ``--resume-run`` is given no id: the
+    unconverged run (status ``active``) with the most recent activity.
 
-    Only runs that have not converged (status ``active``) are candidates.
-    With exactly one, that one is returned. With none, or with more than
-    one, a CcloopError says so; for several, it lists them newest first so
-    the user can pick one by id, because choosing between live runs is not
-    something ccloop can know the answer to.
+    Returns ``(run_id, task_line, others)``, where ``others`` is how many
+    more unconverged runs there are, so the caller can say what it chose.
+    Unconverged is not a sign of a run someone still wants: ccdirector
+    leaves one behind for every worker it relaunches and every steering run
+    it replaces, so a project can hold dozens. The newest is the one last
+    worked on. Raises CcloopError when there are none.
     """
     rd = runs_dir()
     if not rd.is_dir():
@@ -1314,16 +1370,8 @@ def find_resumable_run():
               if d.is_dir() and _status_of(d) == "active"]
     if not active:
         raise CcloopError(f"no unconverged runs in {rd}")
-    if len(active) > 1:
-        active.sort(key=_last_activity, reverse=True)
-        lines = [f"{len(active)} unconverged runs in {rd}; "
-                 "name one with --resume-run <run-id> (newest first):"]
-        for d in active:
-            stamp = time.strftime("%Y-%m-%d %H:%M",
-                                  time.localtime(_last_activity(d)))
-            lines.append(f"  {d.name}  {stamp}  {_task_line(d)}")
-        raise CcloopError("\n".join(lines))
-    return active[0].name
+    newest = max(active, key=_last_activity)
+    return newest.name, _task_line(newest), len(active) - 1
 
 
 def cmd_list():

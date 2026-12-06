@@ -138,18 +138,29 @@ def test_resume_no_id_picks_the_one_unconverged(project, monkeypatch):
     assert captured["cutoff_tokens"] == 80_000
 
 
-def test_resume_no_id_several_unconverged_lists_newest_first(project, monkeypatch, capsys):
+def test_resume_no_id_several_unconverged_picks_newest(project, monkeypatch, capsys):
+    """A project ccdirector has worked in holds dozens of unconverged runs it
+    left behind; the newest is the one last worked on, so that one resumes."""
     captured = _stub_resume(monkeypatch)
     _make_run(project, RID_A, task="older task", mtime=1_700_000_000)
     _make_run(project, RID_B, task="newer task", mtime=1_700_100_000)
-    _make_run(project, RID_C, resume="DONE")
-    assert cli.main(["-i", "--resume-run"]) == 2
+    _make_run(project, RID_C, task="newest but done", resume="DONE")
+    assert cli.main(["-i", "--resume-run"]) == 0
+    assert captured["run_id"] == RID_B
     err = capsys.readouterr().err
-    assert "2 unconverged runs" in err
-    assert RID_C not in err
-    assert err.index(RID_B) < err.index(RID_A)
-    assert "newer task" in err and "older task" in err
-    assert captured == {}
+    assert f"resuming newest unconverged run {RID_B} (newer task)" in err
+    assert "1 older unconverged run(s) left alone" in err
+
+
+def test_resume_no_id_newest_by_resume_md_not_dir_mtime(project, monkeypatch):
+    """A run still rewriting resume.md is newer than its directory mtime says."""
+    import os
+    captured = _stub_resume(monkeypatch)
+    _make_run(project, RID_A, mtime=1_700_100_000)
+    b = _make_run(project, RID_B, mtime=1_700_000_000)
+    os.utime(b / "resume.md", (1_700_200_000, 1_700_200_000))
+    assert cli.main(["-i", "--resume-run"]) == 0
+    assert captured["run_id"] == RID_B
 
 
 def test_resume_explicit_id_still_works_with_several(project, monkeypatch):

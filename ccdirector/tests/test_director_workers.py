@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from ccdirector import plan, work, workers
+from ccdirector import plan, procs, work, workers
 
 #: The source tree, so the subprocesses run this code, not an installed copy.
 REPO = str(Path(__file__).resolve().parents[1] / "src")
@@ -346,11 +346,7 @@ def test_tool_open_reads_ccloop_call_and_result_lines():
 
 
 def gone(pid):
-    try:
-        state = (Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0])
-    except OSError:
-        return True
-    return state == "Z"
+    return not procs.alive(pid, None)
 
 
 def test_stop_ends_processes_that_left_the_worker_process_group(tmp_path, monkeypatch):

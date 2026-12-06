@@ -69,6 +69,8 @@ same project safe.
   ├─ session-N.prompt   ← exact prompt fed to session N (debugging)
   ├─ session-N.out      ← raw stream-json output of session N
   ├─ hook-events.log    ← guard-hook firings (if any)
+  ├─ backend            ← the session backend the run belongs to (see below)
+  ├─ <backend>/         ← transcripts of a non-Claude backend's sessions
   └─ transcripts/       ← symlinks to each session's transcript JSONL
 ```
 
@@ -104,10 +106,14 @@ Surface: bare task (run), `--resume-run [<id>]`, `--list`, `--prune
 [--force]`, `install [--uninstall]`, `guard`, `--no-hook`, `--help`,
 `--version`.
 
-`--resume-run` with no id resumes the project's only unconverged run. With
-none it errors, and with several it errors and lists them newest first.
-It never picks one of several: two live runs in one project usually means
-one was abandoned, and only the user knows which one.
+`--resume-run` with no id resumes the project's newest unconverged run, by
+the latest change to its `resume.md`, `sessions.log` or folder, and says
+which one it chose. With none it errors. Unconverged does not mean wanted: a
+run nobody finished stays unconverged forever, and ccdirector leaves one
+behind for every worker it relaunches and every steering run it replaces. A
+project it has worked in can hold dozens, so refusing to choose among several
+would make the no-id form useless exactly where it is most needed. The newest
+is the one last worked on.
 
 ### `runner.py` — the relay loop
 
@@ -183,6 +189,63 @@ difference is the exit trigger: headless `-p` exits on a tool-less turn
 (auto-relay); the interactive TUI waits for you (you exit, or the watcher
 relays at the hard threshold).
 
+### `backends.py` — session backends
+
+The relay — run directories, handoff prompts, summaries, launch retries,
+death-loop guards, convergence — does not depend on which program runs a
+session, only on what that program leaves behind: a transcript in Claude
+Code's JSONL record shape and the completion marker. So the session program
+is pluggable. Claude Code is built in and is the default. Any other backend is
+a separately installed package registered under the `ccloop.backends`
+entry-point group, and `CCLOOP_BACKEND=<name>` selects it:
+
+```toml
+[project.entry-points."ccloop.backends"]
+mybackend = "mypackage.backend"
+```
+
+The registered object provides `executable()`, `command(prompt_file, model,
+effort)` and `preamble(iteration, criteria, marker)`; the module docstring
+is the contract. ccloop owns everything else: the session environment
+(`CCLOOP_TRANSCRIPT_PATH` names where the session must write its
+transcript), the transcript location `<run-dir>/<backend>/<session-id>.jsonl`,
+the prior-session pointer, and the summary.
+
+Why an entry point and not a patch or a fork: a package that changes
+`runner.py` from outside breaks whenever the lines it anchors on change, and
+a second installed copy of ccloop drifts from the first. An entry point lets
+the one installed ccloop load a backend installed beside it, with a contract
+the tests here hold ccloop to.
+
+Decisions:
+
+- **Headless only, never under ccdirector.** The guard, keepgoing and
+  delegate hooks are Claude Code hooks. Without them there is no in-session
+  cutoff, no Stop-hook re-feed and no way for ccdirector to reach a worker, so
+  an external backend's session relays only when its process exits. ccloop
+  refuses `--interactive` and `CCDIRECTOR_ROLE` for it rather than running a
+  session that silently lacks them.
+- **A run keeps its backend.** The first session writes `<run-dir>/backend`;
+  resuming under a different `CCLOOP_BACKEND` is refused with the setting
+  that would resume it. A run without the file is a Claude run if it has
+  sessions — every run made before the file existed — and binds to whichever
+  backend runs its first session otherwise. The handoff reads the previous
+  session's transcript, and two backends keep theirs in different places, in
+  different words.
+- **No project fallback for the first session.** A Claude run's first session
+  is pointed at the newest Claude Code transcript in the project. Those are
+  not another backend's sessions, so its first session gets no pointer.
+- **Refused before the run exists.** An unknown name, a package that fails to
+  import or lacks a callable, or an `executable()` that raises stops
+  `ccloop <task>` before it creates a run directory.
+- **Claude-only environment stays Claude's.** `DISABLE_AUTO_COMPACT`,
+  `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` and `CCLOOP_INTERACTIVE` configure Claude
+  Code and its hooks; another backend's session gets the four `CCLOOP_*`
+  identifiers only.
+
+Open: interactive relay and in-session cutoff for an external backend, which
+need that backend to offer something the hooks do for Claude.
+
 ### `summarize.py` — transcript → resume.md
 
 Pure data transform, no LLM call. Extracts from the transcript JSONL:
@@ -235,7 +298,7 @@ distrust the rest of the preamble.
 **Why a pointer and not a document.** 0.20.0 shipped a session-maintained
 handoff document under `.ccloop/` that each session was instructed to keep
 current *as it worked* — rewrite the whole file whenever your
-understanding changes. Removed in 0.21.0, and its filename is deliberately
+understanding changes. Removed in ccenv 0.21.0, and its filename is deliberately
 not repeated anywhere in this tree: name it and some session goes looking
 for it. It charged every session a
 continuous write tax to reproduce, from memory and worse, what Claude

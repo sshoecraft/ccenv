@@ -48,7 +48,7 @@ file, a state file, or a parting summary; the transcript already is one,
 Claude Code writes it for free, and it cannot go stale. 0.20.0 briefly
 shipped a session-maintained handoff document under `.ccloop/` — a
 continuous write tax on every session to reproduce, worse, a file that
-already existed. It was removed in 0.21.0, and its filename is left
+already existed. It was removed in ccenv 0.21.0, and its filename is left
 unwritten here on purpose: name it and some session goes looking for it.
 
 ## Requirements
@@ -165,14 +165,16 @@ model exit, after which ccloop's normal relay takes over.
 ```sh
 ccloop --list                       # list runs in current project
 ccloop --resume-run <run-id>        # continue an aborted run
-ccloop --resume-run                 # continue the only unconverged run
+ccloop --resume-run                 # continue the newest unconverged run
 ccloop --prune                      # dry-run: show converged runs to delete
 ccloop --prune --force              # actually delete converged runs
 ```
 
-`--resume-run` with no id resumes the one run whose status is `active`. With
-no active run it exits 2. With several, it exits 2 and lists them newest
-first so you can pass the one you want by id.
+`--resume-run` with no id resumes the run whose status is `active` and whose
+`resume.md`, `sessions.log` or folder changed most recently, and prints which
+one it chose and how many other active runs it left alone. With no active run
+it exits 2. The run keeps its cutoff, but not `--model` or `--effort`: pass
+them again, as you would with an id.
 
 `--list` shows each run's ID, session count, status (`done` / `active` /
 `empty` / `missing`), and the start of the original task. `--prune`
@@ -354,19 +356,43 @@ the no-progress guard never catches a wedge loop.
 | `CCLOOP_MAX_BUDGET_USD` | (unset) | Passed to `claude --max-budget-usd` |
 | `CCLOOP_CLAUDE_BIN` | `claude` | Path or name of the claude binary to invoke |
 | `CCLOOP_CLAUDE_EXTRA_ARGS` | (unset) | Extra args appended to every claude invocation (whitespace-split) |
+| `CCLOOP_BACKEND` | `claude` | Session backend; see *Other session backends* below |
 | `CCLOOP_STATE_HOOK` | `<project>/.ccloop/state.sh` | Executable whose stdout becomes the `## Current project state` prompt section; absent = no section |
 | `CCLOOP_STATE_HOOK_TIMEOUT` | 30 | SIGKILL the state hook after N seconds; 0 disables the timeout |
 | `CCLOOP_STATE_HOOK_MAX_BYTES` | 8000 | Truncate state-hook stdout past this many bytes (with a visible marker); 0 disables |
 
 `CCLOOP_HANDOFF_FILE` and `CCLOOP_HANDOFF_MAX_BYTES` were removed in
-0.21.0 along with the session-maintained handoff document they configured
-— see *No handoff document* above. Any such file left over from 0.20.x in
+ccenv 0.21.0 along with the session-maintained handoff document they configured
+— see *No handoff document* above. Any such file left over from ccenv 0.20.x in
 a project's `.ccloop/` is inert; delete it or keep it as notes, ccloop
 neither reads it nor names it.
 
 ccloop always sets `DISABLE_AUTO_COMPACT=1` on the spawned session —
 compaction mid-loop scrambles state in ways that defeat the resume
 mechanism. Don't override this.
+
+### Other session backends
+
+Claude Code runs each session by default. A separately installed package can
+provide another program by registering it in the `ccloop.backends`
+entry-point group; `CCLOOP_BACKEND=<name>` then selects it for new runs:
+
+```toml
+[project.entry-points."ccloop.backends"]
+mybackend = "mypackage.backend"
+```
+
+The registered module or object provides `executable()`, `command(prompt_file,
+model, effort)` and `preamble(iteration, criteria, marker)`; the docstring of
+`ccloop/backends.py` is the contract. Its sessions must write a transcript in
+Claude Code's JSONL shape to `$CCLOOP_TRANSCRIPT_PATH` and signal completion
+the same way a Claude session does.
+
+Such a backend runs headless only and never under ccdirector: ccloop's
+guard, keepgoing and delegate hooks are Claude Code hooks, so its sessions
+relay when their process exits. A run keeps the backend its first session
+used, and resuming it under another is refused with the setting that would
+resume it. Its transcripts are kept in `.ccloop/runs/<run-id>/<backend>/`.
 
 ### Writing effective tasks
 

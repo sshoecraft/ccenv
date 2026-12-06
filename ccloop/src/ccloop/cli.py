@@ -19,8 +19,8 @@ Usage:
   ccloop "<criteria>" "<task>"  start a new run with success criteria
                                 (empty criteria "" = legacy DONE-marker mode)
   ccloop --resume-run <run-id>  resume an existing run
-  ccloop --resume-run           resume the one unconverged run in the current
-                                project; errors if there are none or several
+  ccloop --resume-run           resume the newest unconverged run in the
+                                current project; errors if there is none
   ccloop --list                 list runs in the current project
   ccloop --prune [--force]      delete converged runs; dry-run by default
   ccloop install [--uninstall]  manually (un)register the guard hook
@@ -66,6 +66,10 @@ Environment variables:
   CCLOOP_MAX_BUDGET_USD    per-session cost cap
   CCLOOP_CLAUDE_BIN        claude binary to invoke (default: claude)
   CCLOOP_CLAUDE_EXTRA_ARGS extra args appended to every claude invocation
+  CCLOOP_BACKEND           session backend (default: claude); another name loads
+                           the installed package registered under that name in
+                           the ccloop.backends entry-point group. Headless only;
+                           a run keeps the backend its first session used.
 
 State: .ccloop/runs/<run-id>/ in the current directory.
 """
@@ -312,10 +316,13 @@ def main(argv=None):
                 return 2
         else:
             try:
-                run_id = runner.find_resumable_run()
+                run_id, task_line, others = runner.find_resumable_run()
             except runner.CcloopError as exc:
                 print(f"ccloop: {exc}", file=sys.stderr)
                 return 2
+            note = f"; {others} older unconverged run(s) left alone" if others else ""
+            print(f"ccloop: resuming newest unconverged run {run_id} "
+                  f"({task_line}){note}", file=sys.stderr)
         interactive, err = _resolve_interactive()
         if err is not None:
             return err
