@@ -326,3 +326,19 @@ uninterrupted session revved seven times before a single release. Once-per-entry
 a defect and the next defect did not match it. The bump cannot wait for the release, because Claude
 never sees one: installs run as another user, or from someone else's clone, and nothing an install
 does is allowed to write back into the source tree.
+
+## RULE TWENTY — A MESSAGE BETWEEN SESSIONS GETS A REPLY
+
+**After sending a message to another Claude session:**
+1. Wait for that session's reply. Until it arrives, the message is still open: do not act on what you
+   asked for, and do not report it as answered or done.
+2. When the reply arrives, read it before doing anything else the message was about.
+
+**When a message from another Claude session arrives:**
+1. Reply to the session that sent it, with SendMessage addressed to that session, before the turn ends.
+2. If there is nothing else to say yet, the reply is an acknowledgement that the message arrived.
+
+A message that gets no reply looks exactly like one that never arrived. The sender cannot tell
+whether its message was lost, ignored or is being worked on, so it either acts on something that
+never happened or waits forever. With a reply every time, every message has an answer, and both
+sides know where they stand.

@@ -2,6 +2,16 @@
 
 patch = fix, minor = feature, major = breaking.
 
+## 2026-12-15 — v0.57.1
+
+**CLAUDE.md rules: messages between Claude sessions.**
+
+- A new rule: a session that sends another Claude session a message waits
+  for that session's reply. A session that receives one always replies, if
+  only to acknowledge it arrived. A message that gets no reply looks the same
+  to its sender as one that was lost, so the sender either acts on something
+  that never happened or waits forever.
+
 ## 2026-12-05 — v0.57.0
 
 **ccloop: session backends (ccloop 0.21.0); ccdirector: process tracking on
