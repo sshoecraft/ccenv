@@ -141,17 +141,20 @@ rather than relying on a flag that quietly proceeds degraded.
 ## The `settings` step — model-stability knobs (v0.22.0)
 
 `install_ccenv_settings()` runs immediately after the base `CLAUDE.md` is
-assembled and seeds two keys in `~/.claude/settings.json`:
+assembled and seeds these keys in `~/.claude/settings.json`:
 
 | key | value | why |
 |---|---|---|
 | `env.CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK` | `"1"` | the refusal fallback re-runs a turn on a *different* model when the selected one refuses — a silent mid-session model swap that nothing in the transcript records |
 | `switchModelsOnFlag` | `false` | belt and braces: if the env var fails to propagate (a launcher that scrubs env, a context that does not inherit the shell), this still blocks the switch — at the cost of a dialog |
+| `autoCompactEnabled` | `false` | auto-compaction replaces a full conversation with a summary in place; ccloop handles a full context by relaying to a fresh session, and a compacted session carries on from a lossy summary with no record of what it dropped |
+| `autoMemoryEnabled` | `false` | Claude Code's built-in auto memory writes its own notes and hand-edits `MEMORY.md`; ccmemory replaces it and generates `MEMORY.md`, so the two would fight over the same file |
+| `includeCoAuthoredBy`, `attribution.*` | `false`, `""` | no co-author trailer and no session link in commits or PR bodies |
 
-Both are **seeded, not owned**. A key that is already present is left exactly
+All are **seeded, not owned**. A key that is already present is left exactly
 as it is, whatever its value, and the run says so (`already set, left alone:
 switchModelsOnFlag=true`). Only a *missing* key is written, and the file is
-only rewritten when something was actually added — a run where both keys exist
+only rewritten when something was actually added — a run where every key exists
 does not touch the file's mtime. Everything else in `settings.json` survives,
 including the hook registrations the later component steps write into the same
 file.

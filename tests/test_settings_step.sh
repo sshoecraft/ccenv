@@ -68,6 +68,8 @@ H=$(new_home)
 OUT=$(HOME="$H" install_ccenv_settings 2>&1)
 check "refusal fallback disabled" "$H" "env.CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK" '"1"'
 check "switchModelsOnFlag false"  "$H" "switchModelsOnFlag" 'false'
+check "auto-compaction off"       "$H" "autoCompactEnabled" 'false'
+check "built-in auto memory off"  "$H" "autoMemoryEnabled" 'false'
 check "co-author trailer off"     "$H" "includeCoAuthoredBy" 'false'
 check "session link off"          "$H" "attribution.sessionUrl" 'false'
 check "commit attribution blank"  "$H" "attribution.commit" '""'
@@ -97,6 +99,8 @@ echo "=== values already present are left alone, whatever they are ==="
 H=$(new_home)
 cat > "$H/.claude/settings.json" <<'JSON'
 {"switchModelsOnFlag": true,
+ "autoCompactEnabled": true,
+ "autoMemoryEnabled": true,
  "env": {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "0"},
  "includeCoAuthoredBy": true,
  "attribution": {"commit": "mine", "pr": "mine", "sessionUrl": true}}
@@ -105,6 +109,8 @@ BEFORE=$(cat "$H/.claude/settings.json")
 OUT=$(HOME="$H" install_ccenv_settings 2>&1)
 check "user's env value kept"          "$H" "env.CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK" '"0"'
 check "user's switchModelsOnFlag kept" "$H" "switchModelsOnFlag" 'true'
+check "user's autoCompactEnabled kept" "$H" "autoCompactEnabled" 'true'
+check "user's autoMemoryEnabled kept"  "$H" "autoMemoryEnabled" 'true'
 check "user's coAuthoredBy kept"       "$H" "includeCoAuthoredBy" 'true'
 check "user's sessionUrl kept"         "$H" "attribution.sessionUrl" 'true'
 [ "$(cat "$H/.claude/settings.json")" = "$BEFORE" ] \
@@ -120,6 +126,8 @@ echo '{"switchModelsOnFlag": true}' > "$H/.claude/settings.json"
 HOME="$H" install_ccenv_settings >/dev/null 2>&1
 check "present key untouched" "$H" "switchModelsOnFlag" 'true'
 check "absent key seeded"     "$H" "env.CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK" '"1"'
+check "absent autoCompactEnabled seeded" "$H" "autoCompactEnabled" 'false'
+check "absent autoMemoryEnabled seeded"  "$H" "autoMemoryEnabled" 'false'
 
 # ---------------------------------------------------------------------------
 echo "=== idempotent: a second run changes nothing and says so ==="

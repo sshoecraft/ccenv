@@ -50,6 +50,41 @@ cd ccenv
 ./install.sh
 ```
 
+> [!WARNING]
+> **The installer turns off three Claude Code features** in
+> `~/.claude/settings.json`. This changes how every Claude Code session on the
+> machine behaves, including sessions that never use ccenv:
+>
+> **`autoCompactEnabled: false`**
+> - *Why:* when the context fills, auto-compaction replaces the conversation
+>   with a summary and carries on from it. Details the summary leaves out are
+>   gone, and nothing afterwards records what was dropped, so the session keeps
+>   working from a picture it cannot check. ccenv's answer to a full context is
+>   `ccloop`, which relays the work to a fresh session.
+> - *What you lose:* a session run without `ccloop` stops at the context limit
+>   instead of compacting and continuing.
+>
+> **`autoMemoryEnabled: false`**
+> - *Why:* `ccmemory` replaces Claude Code's built-in auto memory. The built-in
+>   one writes notes of its own and edits `MEMORY.md` by hand, while `ccmemory`
+>   generates that file from its notes. With both on, two writers fight over one
+>   file, and the built-in notes bypass `ccmemory`'s search and tools.
+> - *What you lose:* the built-in memory. `ccmemory` does the job instead.
+>
+> **`switchModelsOnFlag: false`**
+> - *Why:* with it on, Claude Code can move a session to a different model
+>   when the one you chose flags a request, and nothing in the transcript says
+>   the model changed. The session you started is then not the one you are
+>   talking to.
+> - *What you lose:* the automatic switch. You get a prompt instead, and the
+>   model stays the one you picked.
+>
+> A key is only written when it is missing. If one of these is already in your
+> `settings.json`, whatever its value, the installer leaves it alone and says
+> so. To keep a feature on, set it to `true` before or after installing, or skip
+> the whole step with `./install.sh --skip settings`. The full list of settings
+> the installer seeds, and why, is in [docs/install.md](docs/install.md).
+
 Per-component options:
 
 ```sh

@@ -2,8 +2,9 @@
 # ccenv — install the Claude Code env/harness + overlay system
 #
 # Core components (installed in this order):
-#   settings    — model-stability knobs in ~/.claude/settings.json
-#                 (CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1, switchModelsOnFlag=false)
+#   settings    — harness knobs in ~/.claude/settings.json
+#                 (CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1, switchModelsOnFlag=false,
+#                  autoCompactEnabled=false, autoMemoryEnabled=false, attribution off)
 #   ccproject   — three-layer project awareness skill + global CLAUDE.md snippet
 #   gitsync     — SessionStart hook that warns when the repo is out of sync with GitHub
 #   ccenvmcp    — stdlib-only MCP shim (foundation; lets the MCP servers run on Python 3.9)
@@ -819,6 +820,21 @@ assemble_ccenv_base_claude_md() {
 #       the shell), this setting still prevents the switch — at the cost of a
 #       dialog instead of a silent swap.
 #
+# Two more keep Claude Code's built-in versions of jobs ccenv does itself from
+# running alongside ccenv's:
+#
+#   autoCompactEnabled = false
+#       Auto-compaction replaces the conversation with a summary when the
+#       context fills. ccloop handles a full context by relaying the work to a
+#       fresh session; a compacted session keeps going on a lossy summary
+#       instead, and nothing it does afterwards can tell what was dropped.
+#
+#   autoMemoryEnabled = false
+#       Claude Code's built-in auto memory writes its own notes and edits
+#       MEMORY.md by hand. ccmemory replaces it: MEMORY.md is generated from the
+#       notes' descriptions, so the built-in writer's edits are overwritten and
+#       its notes bypass ccmemory's tools.
+#
 # Attribution is TWO independent controls, and turning off the co-author
 # trailer does NOT turn off the session link — that was measured, not assumed:
 #
@@ -843,7 +859,7 @@ assemble_ccenv_base_claude_md() {
 # registrations written by the component steps below).
 # ----------------------------------------------------------------------------
 install_ccenv_settings() {
-    step settings "enforcing model-stability and attribution knobs in ~/.claude/settings.json"
+    step settings "enforcing model-stability, compaction, memory and attribution knobs in ~/.claude/settings.json"
     python3 - <<'PY'
 import json
 from pathlib import Path
@@ -869,17 +885,13 @@ else:
     env["CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK"] = "1"
     changed.append("env.CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1")
 
-if "switchModelsOnFlag" in data:
-    kept.append("switchModelsOnFlag=%s" % json.dumps(data["switchModelsOnFlag"]))
-else:
-    data["switchModelsOnFlag"] = False
-    changed.append("switchModelsOnFlag=false")
-
-if "includeCoAuthoredBy" in data:
-    kept.append("includeCoAuthoredBy=%s" % json.dumps(data["includeCoAuthoredBy"]))
-else:
-    data["includeCoAuthoredBy"] = False
-    changed.append("includeCoAuthoredBy=false")
+for key in ("switchModelsOnFlag", "autoCompactEnabled", "autoMemoryEnabled",
+            "includeCoAuthoredBy"):
+    if key in data:
+        kept.append("%s=%s" % (key, json.dumps(data[key])))
+    else:
+        data[key] = False
+        changed.append("%s=false" % key)
 
 attribution = data.setdefault("attribution", {})
 for key, value in (("commit", ""), ("pr", ""), ("sessionUrl", False)):

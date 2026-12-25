@@ -2,6 +2,30 @@
 
 patch = fix, minor = feature, major = breaking.
 
+## 2026-12-23 — v0.58.0
+
+**The installer's settings step.**
+
+- `install.sh` now also seeds `autoCompactEnabled: false` and
+  `autoMemoryEnabled: false` in `~/.claude/settings.json`, next to the
+  `switchModelsOnFlag: false` it already seeded.
+  - Auto-compaction swaps a full conversation for a summary and keeps going.
+    ccloop's answer to a full context is a relay to a fresh session, and a
+    compacted session works on from a lossy summary with no record of what it
+    lost.
+  - Claude Code's built-in auto memory writes notes of its own and edits
+    `MEMORY.md` by hand. ccmemory generates that file and replaces the
+    built-in memory, so leaving both on has two writers on one file.
+- As with the other keys, only a missing key is written. A value already in
+  the file is left as it is and reported.
+- `tests/test_settings_step.sh` covers both new keys: seeded when absent, kept
+  when present.
+- The README's Install section opens with a warning that the installer turns
+  off auto-compaction, the built-in auto memory and model switching for every
+  Claude Code session on the machine. For each one it gives why ccenv turns
+  it off and what turning it off costs, and it says how to keep any of them
+  on.
+
 ## 2026-12-15 — v0.57.1
 
 **CLAUDE.md rules: messages between Claude sessions.**
